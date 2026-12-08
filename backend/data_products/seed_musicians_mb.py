@@ -248,6 +248,7 @@ def ingest(dry_run: bool = False, pages: int = 15):
                         %(hints_easy)s::jsonb, %(hints_medium)s::jsonb, %(hints_hard)s::jsonb,
                         '{}', true
                     )
+                    ON CONFLICT DO NOTHING
                     RETURNING id
                 """, {
                     "full_name":    name,
@@ -262,7 +263,11 @@ def ingest(dry_run: bool = False, pages: int = 15):
                     "hints_medium": json.dumps(hints_medium),
                     "hints_hard":   json.dumps(hints_hard),
                 })
-                person_id = cur.fetchone()[0]
+                row = cur.fetchone()
+                if row is None:
+                    print(f"    SKIP {name}: already exists")
+                    continue
+                person_id = row[0]
                 inserted_ids.append((person_id, image_url))
                 existing.add(name.lower())
                 inserted += 1
