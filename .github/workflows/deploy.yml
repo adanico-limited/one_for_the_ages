@@ -6,15 +6,55 @@ on:
       - '*.*.*-dev'
       - '*.*.*'        # prod (bare semver)
 
+# One deploy at a time per environment, and a prod tag never deploys over a newer one.
+concurrency:
+  group: deploy-ofta-${{ endsWith(github.ref_name, '-dev') && 'dev' || 'prod' }}
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: adanico-labs
+  REGION: us-central1
+  REGISTRY: us-central1-docker.pkg.dev/adanico-labs/adanico-repo
+
 jobs:
-  # ────────────────────────────────────────────────
-  # 1. Backend API (Python / FastAPI)
-  # ────────────────────────────────────────────────
-  deploy-api:
+  test-gate:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Must match the backend Dockerfile base image
+          python-version: '3.10'
+
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          pip install --no-cache-dir -r requirements.txt
+          python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Web typecheck
+        working-directory: mobile
+        run: |
+          npm ci
+          npx tsc --noEmit
+
+  deploy-api:
+    needs: test-gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       api_url: ${{ steps.get_url.outputs.api_url }}
       environment: ${{ steps.vars.outputs.environment }}
+      superseded: ${{ steps.guard.outputs.superseded }}
 
     steps:
       - uses: actions/checkout@v4
@@ -27,104 +67,134 @@ jobs:
           echo "version=$VERSION"           >> "$GITHUB_OUTPUT"
           echo "environment=$ENVIRONMENT"   >> "$GITHUB_OUTPUT"
 
+      # Keyless auth: GitHub's OIDC token is exchanged for github-deployer credentials.
       - name: Authenticate with GCP
-        run: |
-          echo "${{ secrets.ADANICO_GCP_SA_KEY }}" | base64 --decode > gcp-key.json
-          gcloud auth activate-service-account --key-file=gcp-key.json
-          gcloud config set project adanico-labs
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/534034190670/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+          service_account: github-deployer@adanico-labs.iam.gserviceaccount.com
 
-      - name: Configure Docker for Artifact Registry
-        run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Set GCP project
+        run: gcloud config set project "$GCP_PROJECT"
+
+      # Re-runs (run_attempt > 1) are deliberate, so they always deploy. Fails open.
+      - name: Check this is the newest prod tag
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: ${{ steps.vars.outputs.environment }}
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          echo "superseded=false" >> "$GITHUB_OUTPUT"
+          if [ "$ENVIRONMENT" = "prod" ] && [ "${{ github.run_attempt }}" = "1" ]; then
+            NEWEST=$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/" --paginate -q '.[].ref' 2>/dev/null \
+              | sed 's#^refs/tags/##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+            if [ -n "$NEWEST" ] && [ "$NEWEST" != "$VERSION" ] \
+               && [ "$(printf '%s\n%s\n' "$VERSION" "$NEWEST" | sort -V | tail -1)" = "$NEWEST" ]; then
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              echo "::warning title=Deploy skipped::$VERSION is superseded by $NEWEST - not deploying it over the newer release"
+            fi
+          fi
 
       - name: Build & push API image
+        if: steps.guard.outputs.superseded != 'true'
         run: |
-          IMAGE="us-central1-docker.pkg.dev/adanico-labs/adanico-repo/ofta-api:${{ steps.vars.outputs.version }}"
-          cd backend
-          gcloud builds submit --tag "$IMAGE"
+          gcloud builds submit --tag "$REGISTRY/ofta-api:${{ steps.vars.outputs.version }}" backend/
 
+      # ENVIRONMENT must not be "development": that value enables the dev token backdoor.
+      # The Cloud SQL connection name switches the app onto the /cloudsql unix socket.
       - name: Deploy API to Cloud Run
+        if: steps.guard.outputs.superseded != 'true'
         run: |
-          SERVICE="ofta-api-${{ steps.vars.outputs.environment }}"
-          IMAGE="us-central1-docker.pkg.dev/adanico-labs/adanico-repo/ofta-api:${{ steps.vars.outputs.version }}"
-          gcloud run deploy "$SERVICE" \
-            --image="$IMAGE" \
-            --region=us-central1 \
+          gcloud run deploy "ofta-api-${{ steps.vars.outputs.environment }}" \
+            --image="$REGISTRY/ofta-api:${{ steps.vars.outputs.version }}" \
+            --region="$REGION" \
             --platform=managed \
             --allow-unauthenticated \
             --memory=512Mi \
             --cpu=1 \
+            --min-instances=0 \
+            --max-instances=10 \
             --timeout=60 \
-            --set-env-vars="\
-              ENVIRONMENT=${{ steps.vars.outputs.environment }},\
-              TASC_DB_HOST=${{ secrets.TASC_DB_HOST }},\
-              TASC_DB_PORT=${{ secrets.TASC_DB_PORT }},\
-              TASC_DB_NAME=${{ secrets.TASC_DB_NAME }},\
-              TASC_DB_USERNAME=${{ secrets.TASC_DB_USERNAME }},\
-              TASC_DB_PASSWORD=${{ secrets.TASC_DB_PASSWORD }},\
-              FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }},\
-              ALLOWED_ORIGINS=capacitor://localhost,https://localhost"
+            --service-account="cloud-run-sa@adanico-labs.iam.gserviceaccount.com" \
+            --add-cloudsql-instances="${{ secrets.DB_CONNECTION_NAME }}" \
+            --set-env-vars "^@^ENVIRONMENT=${{ steps.vars.outputs.environment }}@DB_CONNECTION_NAME=${{ secrets.DB_CONNECTION_NAME }}@OFTA_DB_NAME=${{ secrets.OFTA_DB_NAME }}@OFTA_DB_USERNAME=${{ secrets.OFTA_DB_USERNAME }}@OFTA_DB_PASSWORD=${{ secrets.OFTA_DB_PASSWORD }}@FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}@DOCS_USER=${{ secrets.DOCS_USER }}@DOCS_PASS=${{ secrets.DOCS_PASS }}@ADMIN_API_KEY=${{ secrets.ADMIN_API_KEY }}@CORS_ORIGINS=capacitor://localhost,http://localhost,https://localhost"
 
       - name: Get API URL
         id: get_url
+        if: steps.guard.outputs.superseded != 'true'
         run: |
           URL=$(gcloud run services describe "ofta-api-${{ steps.vars.outputs.environment }}" \
-            --region=us-central1 --format="value(status.url)")
+            --region="$REGION" --format="value(status.url)")
           echo "api_url=$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Remove GCP key file
-        if: always()
-        run: rm -f gcp-key.json
+      - name: Smoke test API
+        if: steps.guard.outputs.superseded != 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "${{ steps.get_url.outputs.api_url }}/health" || true)
+            if [ "$STATUS" = "200" ] && grep -q '"connected":true' /tmp/health.json; then cat /tmp/health.json; exit 0; fi
+            sleep 10
+          done
+          echo "::error::API /health did not report a database connection"; cat /tmp/health.json || true; exit 1
 
-  # ────────────────────────────────────────────────
-  # 2. Web app (Next.js static → Cloud Run)
-  # ────────────────────────────────────────────────
   deploy-web:
     needs: deploy-api
+    if: needs.deploy-api.outputs.superseded != 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set version & environment
+      - name: Set version
         id: vars
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          if [[ "$VERSION" == *"-dev" ]]; then ENVIRONMENT=dev; else ENVIRONMENT=prod; fi
-          echo "version=$VERSION"           >> "$GITHUB_OUTPUT"
-          echo "environment=$ENVIRONMENT"   >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate with GCP
-        run: |
-          echo "${{ secrets.ADANICO_GCP_SA_KEY }}" | base64 --decode > gcp-key.json
-          gcloud auth activate-service-account --key-file=gcp-key.json
-          gcloud config set project adanico-labs
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/534034190670/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+          service_account: github-deployer@adanico-labs.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Set GCP project
+        run: gcloud config set project "$GCP_PROJECT"
 
       - name: Build & push web image
+        working-directory: mobile
         run: |
-          IMAGE="us-central1-docker.pkg.dev/adanico-labs/adanico-repo/ofta-web:${{ steps.vars.outputs.version }}"
-          cd mobile
           gcloud builds submit \
             --config=cloudbuild.yaml \
-            --substitutions="_IMAGE_URI=$IMAGE,\
-              _API_URL=${{ needs.deploy-api.outputs.api_url }},\
-              _FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }},\
-              _FIREBASE_AUTH_DOMAIN=${{ secrets.FIREBASE_AUTH_DOMAIN }},\
-              _FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }},\
-              _FIREBASE_MESSAGING_SENDER_ID=${{ secrets.FIREBASE_MESSAGING_SENDER_ID }},\
-              _FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }}"
+            --substitutions="_IMAGE_URI=$REGISTRY/ofta-web:${{ steps.vars.outputs.version }},\
+          _API_URL=${{ needs.deploy-api.outputs.api_url }},\
+          _FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }},\
+          _FIREBASE_AUTH_DOMAIN=${{ secrets.FIREBASE_AUTH_DOMAIN }},\
+          _FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }},\
+          _FIREBASE_MESSAGING_SENDER_ID=${{ secrets.FIREBASE_MESSAGING_SENDER_ID }},\
+          _FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }}"
 
       - name: Deploy web to Cloud Run
+        id: deploy
         run: |
-          SERVICE="ofta-web-${{ steps.vars.outputs.environment }}"
-          IMAGE="us-central1-docker.pkg.dev/adanico-labs/adanico-repo/ofta-web:${{ steps.vars.outputs.version }}"
+          SERVICE="ofta-web-${{ needs.deploy-api.outputs.environment }}"
           gcloud run deploy "$SERVICE" \
-            --image="$IMAGE" \
-            --region=us-central1 \
+            --image="$REGISTRY/ofta-web:${{ steps.vars.outputs.version }}" \
+            --region="$REGION" \
             --platform=managed \
             --allow-unauthenticated \
             --memory=512Mi \
             --port=3100
+          echo "web_url=$(gcloud run services describe "$SERVICE" --region="$REGION" --format='value(status.url)')" >> "$GITHUB_OUTPUT"
 
-      - name: Remove GCP key file
-        if: always()
-        run: rm -f gcp-key.json
+      # The API only allows browser calls from known origins, and the web URL is only known now.
+      - name: Allow the web origin on the API
+        run: |
+          gcloud run services update "ofta-api-${{ needs.deploy-api.outputs.environment }}" \
+            --region="$REGION" \
+            --update-env-vars "^@^CORS_ORIGINS=capacitor://localhost,http://localhost,https://localhost,${{ steps.deploy.outputs.web_url }}"
