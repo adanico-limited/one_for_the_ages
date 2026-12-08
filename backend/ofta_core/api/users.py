@@ -3,6 +3,7 @@
 User stats and achievements endpoints for OFTA
 """
 
+import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional, List
@@ -145,7 +146,7 @@ async def get_user_achievements(
     achievements = []
     total_unlocked = 0
     for _, row in ach_df.iterrows():
-        unlocked = row['unlocked_at_tms'] is not None
+        unlocked = pd.notna(row['unlocked_at_tms'])
         if unlocked:
             total_unlocked += 1
         achievements.append(AchievementResponse(

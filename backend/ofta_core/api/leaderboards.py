@@ -207,7 +207,7 @@ async def get_all_time_leaderboard(
             display_name=row['display_name'] or "Anonymous",
             lifetime_score=int(row['lifetime_score']),
             games_played=int(row['games_played']),
-            accuracy_pct=float(row['accuracy_pct']),
+            accuracy_pct=float(row['accuracy_pct'] or 0),
             best_streak=int(row['best_streak']),
             is_current_user=bool(is_me),
         )
