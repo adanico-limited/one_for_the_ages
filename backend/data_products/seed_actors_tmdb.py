@@ -29,11 +29,11 @@ TMDB_BASE = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
 DB = {
-    "host":     os.getenv("OFTA_DB_HOST", "34.71.254.207"),
+    "host":     os.environ["OFTA_DB_HOST"],
     "port":     int(os.getenv("OFTA_DB_PORT", 5432)),
-    "dbname":   os.getenv("OFTA_DB_NAME", "tasc_db"),
-    "user":     os.getenv("OFTA_DB_USERNAME", "postgres"),
-    "password": os.getenv("OFTA_DB_PASSWORD", "tascoask"),
+    "dbname":   os.environ["OFTA_DB_NAME"],
+    "user":     os.environ["OFTA_DB_USERNAME"],
+    "password": os.environ["OFTA_DB_PASSWORD"],
 }
 
 STAR_SIGN_RANGES = [

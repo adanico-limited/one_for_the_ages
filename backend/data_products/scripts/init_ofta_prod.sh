@@ -6,10 +6,10 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-: "${PGHOST:=34.71.254.207}"
+: "${PGHOST:?PGHOST must be set}"
 : "${PGPORT:=5432}"
 : "${PGUSER:=postgres}"
-: "${PGDATABASE:=tasc_db}"
+: "${PGDATABASE:?PGDATABASE must be set}"
 : "${PGPASSWORD:?PGPASSWORD must be set}"
 
 export PGHOST PGPORT PGUSER PGDATABASE PGPASSWORD
