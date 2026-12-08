@@ -198,6 +198,19 @@ class OftaDBConnector:
             logger.error(f"Query execution failed: {e}")
             raise
     
+    def execute_returning(self, query: str, params: dict = None) -> list:
+        """
+        Runs an INSERT, UPDATE or DELETE ... RETURNING statement, commits it, and returns the
+        returned rows as dicts. An empty list means the statement matched nothing.
+        """
+        try:
+            with self.engine.begin() as connection:
+                result = connection.execute(text(query), params or {})
+                return [dict(row._mapping) for row in result]
+        except SQLAlchemyError as e:
+            logger.error(f"Query execution failed: {e}")
+            raise
+
     def insert_df(
         self,
         table_schema: str,

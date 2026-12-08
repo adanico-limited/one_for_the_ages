@@ -12,6 +12,8 @@ from typing import Optional, List, Any
 from datetime import datetime, date, timedelta
 import uuid
 
+import pandas as pd
+
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
@@ -275,7 +277,24 @@ async def start_session(
             "pack_date": body.pack_date,
         }
     )
-    
+
+    # Record the questions dealt to this session. An answer is accepted only for one of these,
+    # once, so a question cannot be answered twice or brought in from another session.
+    db.execute_query(
+        """
+        INSERT INTO ofta_prod.ofta_question_attempt (
+            session_id, question_template_id, question_index,
+            shown_at_tms, user_answer, is_correct
+        )
+        SELECT :session_id, q.id, q.ord - 1, NOW(), 'null'::jsonb, FALSE
+        FROM unnest(CAST(:question_ids AS uuid[])) WITH ORDINALITY AS q(id, ord)
+        """,
+        params={
+            "session_id": session_id,
+            "question_ids": [str(qid) for qid in questions_df['id']],
+        }
+    )
+
     # Format questions
     questions = []
     import random
@@ -371,7 +390,7 @@ async def submit_answer(
     # Verify session belongs to user
     session_df = db.select_df(
         """
-        SELECT gs.id, gs.mode, ua.firebase_uid
+        SELECT gs.id, gs.mode, gs.ended_at_tms, ua.firebase_uid
         FROM ofta_prod.ofta_game_session gs
         JOIN ofta_prod.ofta_user_account ua ON gs.user_id = ua.id
         WHERE gs.id = :session_id
@@ -389,6 +408,12 @@ async def submit_answer(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to submit answers for this session"
+        )
+
+    if pd.notna(session_df.iloc[0]['ended_at_tms']):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Session has already ended"
         )
     
     mode = session_df.iloc[0]['mode']
@@ -513,7 +538,7 @@ async def submit_answer(
         """
         SELECT is_correct
         FROM ofta_prod.ofta_question_attempt
-        WHERE session_id = :session_id
+        WHERE session_id = :session_id AND answered_at_tms IS NOT NULL
         ORDER BY question_index DESC
         """,
         params={"session_id": session_id}
@@ -539,20 +564,24 @@ async def submit_answer(
         if streak_bonus > 1.0:
             score_awarded = int(score_awarded * streak_bonus)
 
-    # Record attempt
-    db.execute_query(
+    # Fill in the dealt question. Matches only an unanswered question of this session, so a second
+    # answer to the same question (or to one never dealt here) is refused.
+    claimed = db.execute_returning(
         """
-        INSERT INTO ofta_prod.ofta_question_attempt (
-            session_id, question_template_id, question_index,
-            shown_at_tms, answered_at_tms, response_time_ms,
-            user_answer, is_correct, error_value,
-            hints_used, score_awarded, streak_at_time
-        ) VALUES (
-            :session_id, :question_template_id, :question_index,
-            NOW(), NOW(), :response_time_ms,
-            CAST(:user_answer AS jsonb), :is_correct, :error_value,
-            :hints_used, :score_awarded, :streak_at_time
-        )
+        UPDATE ofta_prod.ofta_question_attempt
+        SET answered_at_tms  = NOW(),
+            response_time_ms = :response_time_ms,
+            user_answer      = CAST(:user_answer AS jsonb),
+            is_correct       = :is_correct,
+            error_value      = :error_value,
+            hints_used       = :hints_used,
+            score_awarded    = :score_awarded,
+            streak_at_time   = :streak_at_time
+        WHERE session_id = :session_id
+          AND question_template_id = :question_template_id
+          AND question_index = :question_index
+          AND answered_at_tms IS NULL
+        RETURNING id
         """,
         params={
             "session_id": session_id,
@@ -567,6 +596,11 @@ async def submit_answer(
             "streak_at_time": current_streak,
         }
     )
+    if not claimed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Question was not dealt in this session or was already answered"
+        )
 
     return AnswerResponse(
         is_correct=is_correct,
@@ -575,6 +609,24 @@ async def submit_answer(
         error_value=error_value,
         streak_bonus=streak_bonus if streak_bonus > 1.0 else None,
     )
+
+
+def _lifetime_score_and_rank(db, user_id, fallback_score: int):
+    """Fresh lifetime score for the user and their global rank (1 + players with a higher score)."""
+    user_stats_df = db.select_df(
+        "SELECT lifetime_score FROM ofta_prod.ofta_user_stats WHERE user_id = :user_id",
+        params={"user_id": user_id}
+    )
+    lifetime_score = int(user_stats_df.iloc[0]['lifetime_score']) if not user_stats_df.empty else fallback_score
+    rank_df = db.select_df(
+        """
+        SELECT COUNT(*) as rank_above
+        FROM ofta_prod.ofta_user_stats
+        WHERE lifetime_score > :score
+        """,
+        params={"score": lifetime_score}
+    )
+    return lifetime_score, int(rank_df.iloc[0]['rank_above']) + 1
 
 
 @router.post("/{session_id}/end", response_model=EndSessionResponse)
@@ -618,7 +670,7 @@ async def end_session(
             SUM(CASE WHEN is_correct THEN 1 ELSE 0 END) as correct_count,
             SUM(score_awarded) as total_score
         FROM ofta_prod.ofta_question_attempt
-        WHERE session_id = :session_id
+        WHERE session_id = :session_id AND answered_at_tms IS NOT NULL
         """,
         params={"session_id": session_id}
     )
@@ -633,7 +685,7 @@ async def end_session(
         """
         SELECT is_correct
         FROM ofta_prod.ofta_question_attempt
-        WHERE session_id = :session_id
+        WHERE session_id = :session_id AND answered_at_tms IS NOT NULL
         ORDER BY question_index
         """,
         params={"session_id": session_id}
@@ -648,32 +700,9 @@ async def end_session(
         else:
             current_streak = 0
     
-    # Update session
-    db.execute_query(
-        """
-        UPDATE ofta_prod.ofta_game_session
-        SET 
-            ended_at_tms = NOW(),
-            total_score = :total_score,
-            questions_count = :questions_count,
-            correct_count = :correct_count,
-            best_streak = :best_streak
-        WHERE id = :session_id
-        """,
-        params={
-            "session_id": session_id,
-            "total_score": total_score,
-            "questions_count": questions_count,
-            "correct_count": correct_count,
-            "best_streak": best_streak,
-        }
-    )
-    
-    accuracy = (correct_count / questions_count * 100) if questions_count > 0 else 0
     user_id = session_df.iloc[0]['user_id']
-    session_mode = session_df.iloc[0]['mode']
 
-    # Calculate daily streak before upsert
+    # Daily streak, read before closing the session (closing touches the stats row)
     existing_df = db.select_df(
         "SELECT current_streak, updated_at_tms FROM ofta_prod.ofta_user_stats WHERE user_id = :user_id",
         params={"user_id": user_id}
@@ -696,36 +725,80 @@ async def end_session(
             else:
                 new_daily_streak = 1
 
-    # Upsert user stats
+    # Close the session. Only the first call to /end does this and updates the player's stats;
+    # repeat calls get the same summary back without counting the game again.
+    closed = db.execute_returning(
+        """
+        UPDATE ofta_prod.ofta_game_session
+        SET 
+            ended_at_tms = NOW(),
+            total_score = :total_score,
+            questions_count = :questions_count,
+            correct_count = :correct_count,
+            best_streak = :best_streak
+        WHERE id = :session_id AND ended_at_tms IS NULL
+        RETURNING id
+        """,
+        params={
+            "session_id": session_id,
+            "total_score": total_score,
+            "questions_count": questions_count,
+            "correct_count": correct_count,
+            "best_streak": best_streak,
+        }
+    )
+    
+    accuracy = (correct_count / questions_count * 100) if questions_count > 0 else 0
+    session_mode = session_df.iloc[0]['mode']
+
+    if not closed:
+        lifetime_score, global_rank = _lifetime_score_and_rank(db, user_id, total_score)
+        return EndSessionResponse(
+            session_id=session_id,
+            total_score=total_score,
+            questions_count=questions_count,
+            correct_count=correct_count,
+            best_streak=best_streak,
+            accuracy=accuracy,
+            lifetime_score=lifetime_score,
+            global_rank=global_rank,
+            new_achievements=[]
+        )
+
+    # Recompute the player's totals from their ended sessions. Absolute values, so a repeat call or
+    # a second writer (the legacy stats trigger) cannot count a game twice.
     db.execute_query(
         """
         INSERT INTO ofta_prod.ofta_user_stats AS s (
             user_id, lifetime_score, best_streak, current_streak,
             games_played, total_correct, total_questions, accuracy_pct, updated_at_tms
         )
-        VALUES (
-            :user_id, :score, :best_streak, :daily_streak,
-            1, :correct, :total, :accuracy, NOW()
-        )
+        SELECT
+            :user_id,
+            COALESCE(SUM(total_score), 0),
+            COALESCE(MAX(best_streak), 0),
+            :daily_streak,
+            COUNT(*),
+            COALESCE(SUM(correct_count), 0),
+            COALESCE(SUM(questions_count), 0),
+            CASE WHEN COALESCE(SUM(questions_count), 0) > 0
+                 THEN SUM(correct_count)::numeric / SUM(questions_count) * 100 ELSE 0 END,
+            NOW()
+        FROM ofta_prod.ofta_game_session
+        WHERE user_id = :user_id AND ended_at_tms IS NOT NULL
         ON CONFLICT (user_id) DO UPDATE SET
-            lifetime_score  = s.lifetime_score + :score,
-            best_streak     = GREATEST(s.best_streak, :best_streak),
-            current_streak  = :daily_streak,
-            games_played    = s.games_played + 1,
-            total_correct   = s.total_correct + :correct,
-            total_questions = s.total_questions + :total,
-            accuracy_pct    = (s.total_correct + :correct)::float
-                              / NULLIF(s.total_questions + :total, 0) * 100,
+            lifetime_score  = EXCLUDED.lifetime_score,
+            best_streak     = EXCLUDED.best_streak,
+            current_streak  = EXCLUDED.current_streak,
+            games_played    = EXCLUDED.games_played,
+            total_correct   = EXCLUDED.total_correct,
+            total_questions = EXCLUDED.total_questions,
+            accuracy_pct    = EXCLUDED.accuracy_pct,
             updated_at_tms  = NOW()
         """,
         params={
-            "user_id":       user_id,
-            "score":         total_score,
-            "best_streak":   best_streak,
-            "daily_streak":  new_daily_streak,
-            "correct":       correct_count,
-            "total":         questions_count,
-            "accuracy":      accuracy,
+            "user_id":      user_id,
+            "daily_streak": new_daily_streak,
         }
     )
 
@@ -780,23 +853,7 @@ async def end_session(
     except Exception:
         logger.exception("Achievement unlock check failed for session %s", session_id)
 
-    # Read fresh lifetime score and rank
-    user_stats_df = db.select_df(
-        "SELECT lifetime_score FROM ofta_prod.ofta_user_stats WHERE user_id = :user_id",
-        params={"user_id": user_id}
-    )
-    lifetime_score = int(user_stats_df.iloc[0]['lifetime_score']) if not user_stats_df.empty else total_score
-
-    # Calculate rank (simple count > score)
-    rank_df = db.select_df(
-        """
-        SELECT COUNT(*) as rank_above
-        FROM ofta_prod.ofta_user_stats
-        WHERE lifetime_score > :score
-        """,
-        params={"score": lifetime_score}
-    )
-    global_rank = int(rank_df.iloc[0]['rank_above']) + 1
+    lifetime_score, global_rank = _lifetime_score_and_rank(db, user_id, total_score)
 
     return EndSessionResponse(
         session_id=session_id,
