@@ -5,6 +5,7 @@ These endpoints power the admin panel.
 """
 
 import os
+import secrets
 from fastapi import APIRouter, HTTPException, status, Depends, Header
 from pydantic import BaseModel
 from typing import Optional, List
@@ -16,9 +17,14 @@ from ofta_core.utils.util_db import get_db_connector
 
 
 async def verify_admin_key(x_admin_key: Optional[str] = Header(None)):
-    """Verify admin API key from X-Admin-Key header."""
+    """Verify admin API key from X-Admin-Key header. Fails closed: with no key configured the admin API is off."""
     expected_key = os.getenv("ADMIN_API_KEY")
-    if expected_key and x_admin_key != expected_key:
+    if not expected_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin API is disabled: ADMIN_API_KEY is not configured"
+        )
+    if not x_admin_key or not secrets.compare_digest(x_admin_key.encode(), expected_key.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing admin API key"

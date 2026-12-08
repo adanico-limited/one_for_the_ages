@@ -3,13 +3,17 @@
 Telemetry / analytics endpoints for OFTA
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
 from ofta_core.utils.firebase_auth import get_optional_user
 from ofta_core.utils.util_db import get_db_connector
+
+limiter = Limiter(key_func=get_remote_address)
 
 router = APIRouter()
 
@@ -42,7 +46,9 @@ class BatchEventsRequest(BaseModel):
 # ────────────────────────────────────────────────
 
 @router.post("/events", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("120/minute")
 async def log_event(
+    request: Request,
     event: TelemetryEvent,
     current_user: Optional[dict] = Depends(get_optional_user)
 ):
@@ -94,7 +100,9 @@ async def log_event(
 
 
 @router.post("/events/batch", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("30/minute")
 async def log_batch_events(
+    http_request: Request,
     request: BatchEventsRequest,
     current_user: Optional[dict] = Depends(get_optional_user)
 ):
