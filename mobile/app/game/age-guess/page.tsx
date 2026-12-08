@@ -103,8 +103,26 @@ export default function AgeGuessPage() {
         const questionStartTime = useGameStore.getState().questionStartTime || Date.now()
         const responseTimeMs = Date.now() - questionStartTime
 
-        // Show result immediately using the correct_answer embedded in the question
-        const correctAge = currentQuestion.correct_answer?.age as number
+        // The answer comes back from the server; it is never sent with the question
+        const submitPromise = apiClient.submitAnswer(sessionId!, {
+            question_template_id: currentQuestion.id,
+            question_index: currentQuestionIndex,
+            user_answer: { age: userGuess },
+            response_time_ms: responseTimeMs,
+            hints_used: hasUsedHint ? 1 : 0,
+        })
+        pendingSubmit.current = submitPromise.then(() => undefined, () => undefined)
+
+        let result
+        try {
+            result = await submitPromise
+        } catch (err) {
+            logger.error('Failed to submit answer:', err)
+            setIsSubmitting(false)
+            return
+        }
+
+        const correctAge = result.correct_answer?.age as number
         const diff = Math.abs(userGuess - correctAge)
 
         let type: 'spot-on' | 'close' | 'wrong' = 'wrong'
@@ -121,24 +139,9 @@ export default function AgeGuessPage() {
             haptics.impact(ImpactStyle.Light)
         }
 
-        setFeedback({ type, correctAge, scoreAwarded: 0, diff })
+        submitAnswer(result.is_correct, result.score_awarded)
+        setFeedback({ type, correctAge, scoreAwarded: result.score_awarded, diff })
         setIsSubmitting(false)
-
-        // Submit to API — track promise so endGame can await it on the last question
-        const submitPromise = apiClient.submitAnswer(sessionId!, {
-            question_template_id: currentQuestion.id,
-            question_index: currentQuestionIndex,
-            user_answer: { age: userGuess },
-            response_time_ms: responseTimeMs,
-            hints_used: hasUsedHint ? 1 : 0,
-        }).then((result) => {
-            if (result) {
-                submitAnswer(result.is_correct, result.score_awarded)
-                setFeedback(prev => prev.type ? { ...prev, scoreAwarded: result.score_awarded } : prev)
-            }
-        }).catch((err) => logger.error('Failed to submit answer:', err))
-
-        pendingSubmit.current = submitPromise
     }
 
     const handleNext = () => {

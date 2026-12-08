@@ -67,7 +67,6 @@ class QuestionResponse(BaseModel):
     difficulty: int
     hints: List[str] = []
     options: List[Any] = []
-    correct_answer: Optional[Any] = None
 
 
 class SessionResponse(BaseModel):
@@ -301,22 +300,6 @@ async def start_session(
             question.person_name_b = row['person_name_b']
             question.person_image_url_a = row.get('person_image_url_a')
             question.person_image_url_b = row.get('person_image_url_b')
-            dob_a = row.get('dob_a')
-            dob_b = row.get('dob_b')
-            if dob_a is not None and dob_b is not None:
-                if isinstance(dob_a, str):
-                    dob_a = datetime.strptime(dob_a, '%Y-%m-%d').date()
-                elif hasattr(dob_a, 'to_pydatetime'):
-                    dob_a = dob_a.to_pydatetime().date()
-                if isinstance(dob_b, str):
-                    dob_b = datetime.strptime(dob_b, '%Y-%m-%d').date()
-                elif hasattr(dob_b, 'to_pydatetime'):
-                    dob_b = dob_b.to_pydatetime().date()
-                question.correct_answer = {
-                    "choice": "A" if dob_a < dob_b else "B",
-                    "year_a": dob_a.year,
-                    "year_b": dob_b.year,
-                }
         else:
             question.person_id = str(row['person_id'])
             question.person_name = row['person_name']
@@ -328,15 +311,14 @@ async def start_session(
                 options = random.sample(decoys, 8) + [correct_sign]
                 random.shuffle(options)
                 question.options = options
-                question.correct_answer = {"sign": correct_sign}
 
             elif body.mode == "REVERSE_DOB":
                 correct_year = int(row['dob_year'])
-                offsets = [-3, -2, -1, 1, 2, 3, 4, 5]
-                options = [correct_year + o for o in offsets] + [correct_year]
+                candidates = [y for y in range(correct_year - 8, correct_year + 9)
+                              if y != correct_year and y <= date.today().year]
+                options = random.sample(candidates, 8) + [correct_year]
                 random.shuffle(options)
                 question.options = options
-                question.correct_answer = {"year": correct_year}
 
             elif body.mode in ("AGE_GUESS", "DAILY_CHALLENGE"):
                 dob = row['date_of_birth']
@@ -363,7 +345,6 @@ async def start_session(
                 options = distractors + [correct_age]
                 random.shuffle(options)
                 question.options = options
-                question.correct_answer = {"age": correct_age}
         
         questions.append(question)
     

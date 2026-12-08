@@ -65,7 +65,7 @@ export default function ReversePage() {
         }).then(r => {
             const isCorrect = r?.is_correct ?? false
             const scoreAwarded = r?.score_awarded ?? 0
-            const correctAnswer = String(currentQuestion.correct_answer?.sign || currentQuestion.correct_answer || '')
+            const correctAnswer = String(r?.correct_answer?.sign ?? '')
             if (isCorrect) { sounds.play('correct'); haptics.impact(ImpactStyle.Heavy) }
             else { sounds.play('wrong'); haptics.impact(ImpactStyle.Light) }
             submitAnswer(isCorrect, scoreAwarded)

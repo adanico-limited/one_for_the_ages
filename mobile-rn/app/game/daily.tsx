@@ -62,18 +62,23 @@ export default function DailyPage() {
         if (isNaN(guess) || !currentQuestion || isSubmitting || feedback.type) return
         setIsSubmitting(true)
         const responseTimeMs = Date.now() - (useGameStore.getState().questionStartTime || Date.now())
-        const correctAge = currentQuestion.correct_answer?.age as number
+        const p = apiClient.submitAnswer(sessionId!, {
+            question_template_id: currentQuestion.id, question_index: currentQuestionIndex,
+            user_answer: { age: guess }, response_time_ms: responseTimeMs, hints_used: hasUsedHint ? 1 : 0,
+        })
+        pendingSubmit.current = p.then(() => undefined, () => undefined)
+
+        let r
+        try { r = await p } catch (e) { logger.error('Failed to submit answer:', e); setIsSubmitting(false); return }
+
+        const correctAge = r.correct_answer?.age as number
         const diff = Math.abs(guess - correctAge)
         let type: 'spot-on' | 'close' | 'wrong' = diff === 0 ? 'spot-on' : diff === 1 ? 'close' : 'wrong'
         if (type !== 'wrong') { sounds.play('correct'); haptics.impact(type === 'spot-on' ? ImpactStyle.Heavy : ImpactStyle.Medium) }
         else { sounds.play('wrong'); haptics.impact(ImpactStyle.Light) }
-        setFeedback({ type, correctAge, scoreAwarded: 0 })
+        submitAnswer(r.is_correct, r.score_awarded)
+        setFeedback({ type, correctAge, scoreAwarded: r.score_awarded })
         setIsSubmitting(false)
-        const p = apiClient.submitAnswer(sessionId!, {
-            question_template_id: currentQuestion.id, question_index: currentQuestionIndex,
-            user_answer: { age: guess }, response_time_ms: responseTimeMs, hints_used: hasUsedHint ? 1 : 0,
-        }).then(r => { if (r) { submitAnswer(r.is_correct, r.score_awarded); setFeedback(prev => prev.type ? { ...prev, scoreAwarded: r.score_awarded } : prev) } })
-        pendingSubmit.current = p
     }
 
     const handleNext = () => {

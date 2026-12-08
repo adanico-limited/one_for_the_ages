@@ -20,7 +20,7 @@ export interface Question {
     person_image_url_b?: string | null
     hints: string[]
     options: (string | number)[]
-    correct_answer: Record<string, unknown> | null
+    correct_answer?: Record<string, unknown> | null  // only present in offline sessions
 }
 
 export interface UnlockedAchievement {

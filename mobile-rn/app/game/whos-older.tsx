@@ -84,7 +84,6 @@ export default function WhosOlderPage() {
 
         const startTime = useGameStore.getState().questionStartTime || Date.now()
         const responseTimeMs = Date.now() - startTime
-        const correctAnswer = currentQuestion.correct_answer as any
 
         const submitPromise = apiClient.submitAnswer(sessionId!, {
             question_template_id: currentQuestion.id,
@@ -98,7 +97,7 @@ export default function WhosOlderPage() {
             if (isCorrect) { sounds.play('correct'); haptics.impact(ImpactStyle.Heavy) }
             else { sounds.play('wrong'); haptics.impact(ImpactStyle.Light) }
             submitAnswer(isCorrect, scoreAwarded)
-            const olderName = correctAnswer?.older === 'A' ? currentQuestion.person_name_a : currentQuestion.person_name_b
+            const olderName = result?.correct_answer?.choice === 'A' ? currentQuestion.person_name_a : currentQuestion.person_name_b
             setFeedback({ type: isCorrect ? 'spot-on' : 'wrong', scoreAwarded, correctAnswer: olderName || 'Unknown' })
         }).catch(err => logger.error('Submit failed:', err))
 
