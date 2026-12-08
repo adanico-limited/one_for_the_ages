@@ -1,0 +1,14 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+*-firebase-key.json
+*.pem
+*.p8
+tests/
+data_products/
+.git
+.gitignore

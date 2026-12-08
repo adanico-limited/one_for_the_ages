@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+.env
+.env.*
+*.pem
+*.p8
+ios/
+android/
+.git
+.gitignore
