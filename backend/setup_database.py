@@ -51,13 +51,13 @@ def run_schema(host: str, port: int, database: str, user: str, password: str):
         cursor.execute("""
             SELECT table_name 
             FROM information_schema.tables 
-            WHERE table_schema = 'da_prod' 
+            WHERE table_schema = 'ofta_prod' 
               AND table_name LIKE 'ofta_%'
             ORDER BY table_name;
         """)
         
         tables = cursor.fetchall()
-        print(f"\n📊 Created {len(tables)} OFTA tables in da_prod schema:")
+        print(f"\n📊 Created {len(tables)} OFTA tables in ofta_prod schema:")
         for table in tables:
             print(f"   ✓ {table[0]}")
         
