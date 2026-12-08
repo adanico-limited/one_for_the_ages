@@ -24,11 +24,11 @@ This is a **monorepo** containing all OFTA components:
 ```
 one_for_the_ages/
 ├── backend/          # FastAPI backend (Python 3.10)
-├── mobile/           # Next.js 15 mobile app (iOS + Android via Capacitor)
-├── admin/            # Next.js 15 admin panel
-├── landing/          # Marketing landing page
+├── mobile/           # Next.js 15 web app (also iOS + Android via Capacitor)
+├── mobile-rn/        # React Native (Expo SDK 52) app
+├── admin/            # Static HTML/JS admin panel (served by nginx)
 ├── docs/             # Architecture & design docs
-└── scripts/          # Shared scripts (DB seeding, deployment)
+└── scripts/          # Shared scripts (DB seeding, GCP setup)
 ```
 
 ---
@@ -37,7 +37,7 @@ one_for_the_ages/
 
 ### Prerequisites
 
-- **Node.js** 18+ (for mobile/admin/landing)
+- **Node.js** 18+ (for mobile and mobile-rn)
 - **Python** 3.10+ (for backend)
 - **PostgreSQL** 14+ (local or Cloud SQL)
 - **Docker** (optional, for local development)
@@ -70,28 +70,24 @@ Visit: http://localhost:3000
 
 ### Admin Panel
 
-```bash
-cd admin
-npm install
-npm run dev
-```
-
-Visit: http://localhost:3001
+Static files, no build step. Serve the folder (for example `cd admin && python3 -m http.server 3001`),
+open http://localhost:3001 and enter the admin key when asked. The backend needs `ADMIN_API_KEY` set;
+without it the admin API is switched off.
 
 ---
 
 ## 📦 Deployment
 
-### Backend & Admin (Automated via GitHub Actions)
+### Backend & web app (GitHub Actions, on tags)
 
 ```bash
-# Tag for deployment
-git tag 1.0.0         # Production
 git tag 1.0.0-dev     # Development
-git tag 1.0.0-sandbox # Sandbox/Test
+git tag 1.0.0         # Production
 
-git push --tags       # Triggers Cloud Run deployment
+git push origin 1.0.0-dev   # push one tag at a time; this triggers the Cloud Run deploy
 ```
+
+One-off GCP setup and the GitHub secrets it needs: `scripts/gcp_setup.sh`. Status and runbook: `BUILD_PROGRESS.md`.
 
 ### Mobile (Manual Build)
 

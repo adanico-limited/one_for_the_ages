@@ -3,10 +3,10 @@
 ## ✅ Changes Made
 
 ### 1. Database Schema Structure
-- **Schema**: `da_prod` (shared schema, not `ofta`)
-- **Tables**: All prefixed with `ofta_` (e.g., `da_prod.ofta_user_account`)
-- **Views**: All prefixed with `v_ofta_` (e.g., `da_prod.v_ofta_active_users`)
-- **Functions**: All prefixed with `ofta_` (e.g., `da_prod.ofta_calculate_age()`)
+- **Schema**: `ofta_prod` (shared schema, not `ofta`)
+- **Tables**: All prefixed with `ofta_` (e.g., `ofta_prod.ofta_user_account`)
+- **Views**: All prefixed with `v_ofta_` (e.g., `ofta_prod.v_ofta_active_users`)
+- **Functions**: All prefixed with `ofta_` (e.g., `ofta_prod.ofta_calculate_age()`)
 - **Triggers**: All prefixed with `ofta_` (e.g., `ofta_trigger_update_user_stats`)
 
 ### 2. Database Connector
@@ -40,28 +40,28 @@ data_products/
 
 ## 📋 Complete Table List
 
-All tables in `da_prod` schema with `ofta_` prefix:
+All tables in `ofta_prod` schema with `ofta_` prefix:
 
-1. `da_prod.ofta_user_account` — User accounts and profiles
-2. `da_prod.ofta_celebrity` — Celebrity data (name, DOB, category, hints)
-3. `da_prod.ofta_question_template` — Question templates for all game modes
-4. `da_prod.ofta_daily_pack` — Daily challenge packs
-5. `da_prod.ofta_game_session` — Game sessions
-6. `da_prod.ofta_question_attempt` — Individual question attempts
-7. `da_prod.ofta_leaderboard_daily` — Daily leaderboard rankings
-8. `da_prod.ofta_user_stats` — Aggregated user statistics
-9. `da_prod.ofta_achievement` — Achievement definitions
-10. `da_prod.ofta_user_achievement` — User achievement unlocks
-11. `da_prod.ofta_telemetry_event` — Analytics events
-12. `da_prod.ofta_app_config` — App configuration and feature flags
+1. `ofta_prod.ofta_user_account` — User accounts and profiles
+2. `ofta_prod.ofta_person` — Celebrity data (name, DOB, category, hints)
+3. `ofta_prod.ofta_question_template` — Question templates for all game modes
+4. `ofta_prod.ofta_daily_pack` — Daily challenge packs
+5. `ofta_prod.ofta_game_session` — Game sessions
+6. `ofta_prod.ofta_question_attempt` — Individual question attempts
+7. `ofta_prod.ofta_leaderboard_daily` — Daily leaderboard rankings
+8. `ofta_prod.ofta_user_stats` — Aggregated user statistics
+9. `ofta_prod.ofta_achievement` — Achievement definitions
+10. `ofta_prod.ofta_user_achievement` — User achievement unlocks
+11. `ofta_prod.ofta_telemetry_event` — Analytics events
+12. `ofta_prod.ofta_app_config` — App configuration and feature flags
 
 ---
 
 ## 🔧 Updated Files
 
 ### Backend
-- ✅ `backend/schema.sql` — Updated to use `da_prod.ofta_*`
-- ✅ `backend/setup_database.py` — Updated to check `da_prod` schema
+- ✅ `backend/schema.sql` — Updated to use `ofta_prod.ofta_*`
+- ✅ `backend/setup_database.py` — Updated to check `ofta_prod` schema
 - ✅ `backend/ofta_core/utils/util_db.py` — New DB connector (from TASC)
 - ✅ `backend/ofta_core/api/auth.py` — Updated table references
 - ✅ `backend/ofta_core/api/config.py` — Updated table references
@@ -100,8 +100,8 @@ cp .env.example .env
 # Option A: Create new database
 createdb ofta_db
 
-# Option B: Use existing database (just create da_prod schema if needed)
-psql -d your_existing_db -c "CREATE SCHEMA IF NOT EXISTS da_prod;"
+# Option B: Use existing database (just create ofta_prod schema if needed)
+psql -d your_existing_db -c "CREATE SCHEMA IF NOT EXISTS ofta_prod;"
 ```
 
 ### Step 4: Run Schema Setup
@@ -119,10 +119,10 @@ python setup_database.py
 🔨 Creating schema and tables...
 ✅ Schema created successfully!
 
-📊 Created 12 OFTA tables in da_prod schema:
+📊 Created 12 OFTA tables in ofta_prod schema:
    ✓ ofta_achievement
    ✓ ofta_app_config
-   ✓ ofta_celebrity
+   ✓ ofta_person
    ✓ ofta_daily_pack
    ✓ ofta_game_session
    ✓ ofta_leaderboard_daily
@@ -158,9 +158,9 @@ npm run dev
 
 | Object Type | Pattern | Example |
 |-------------|---------|---------|
-| **Tables** | `da_prod.ofta_{name}` | `da_prod.ofta_user_account` |
-| **Views** | `da_prod.v_ofta_{name}` | `da_prod.v_ofta_active_users` |
-| **Functions** | `da_prod.ofta_{name}` | `da_prod.ofta_calculate_age()` |
+| **Tables** | `ofta_prod.ofta_{name}` | `ofta_prod.ofta_user_account` |
+| **Views** | `ofta_prod.v_ofta_{name}` | `ofta_prod.v_ofta_active_users` |
+| **Functions** | `ofta_prod.ofta_{name}` | `ofta_prod.ofta_calculate_age()` |
 | **Triggers** | `ofta_trigger_{name}` | `ofta_trigger_update_user_stats` |
 | **Indexes** | `idx_ofta_{table}_{column}` | `idx_ofta_user_firebase_uid` |
 
@@ -168,12 +168,12 @@ npm run dev
 
 ## ✅ Verification Checklist
 
-- [ ] Database connector uses `da_prod.ofta_*` tables
-- [ ] All API endpoints reference `da_prod.ofta_*`
-- [ ] Schema creates tables in `da_prod` schema
+- [ ] Database connector uses `ofta_prod.ofta_*` tables
+- [ ] All API endpoints reference `ofta_prod.ofta_*`
+- [ ] Schema creates tables in `ofta_prod` schema
 - [ ] Environment variables use `OFTA_DB_*` prefix
 - [ ] `data_products/` folder structure created
-- [ ] `setup_database.py` checks for `da_prod` schema
+- [ ] `setup_database.py` checks for `ofta_prod` schema
 
 ---
 

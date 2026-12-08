@@ -148,7 +148,7 @@ def seed_persons(db, dry_run=False):
 
     # Use upsert (insert or skip on conflict)
     db.insert_df(
-        table_schema='da_prod',
+        table_schema='ofta_prod',
         table_name='ofta_person',
         df=df,
         on_conflict_do_nothing=True
@@ -162,7 +162,7 @@ def seed_question_templates(db, dry_run=False):
     logger.info("Generating question templates...")
 
     # Get all persons
-    celebs_df = db.select_df("SELECT id, full_name, popularity_score FROM da_prod.ofta_person WHERE is_active = TRUE")
+    celebs_df = db.select_df("SELECT id, full_name, popularity_score FROM ofta_prod.ofta_person WHERE is_active = TRUE")
 
     if celebs_df.empty:
         logger.error("No persons found! Please seed persons first.")
@@ -227,7 +227,7 @@ def seed_question_templates(db, dry_run=False):
         return df
 
     db.insert_df(
-        table_schema='da_prod',
+        table_schema='ofta_prod',
         table_name='ofta_question_template',
         df=df,
         on_conflict_do_nothing=True

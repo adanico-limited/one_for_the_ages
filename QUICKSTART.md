@@ -46,7 +46,7 @@ source venv/bin/activate
 python setup_database.py
 ```
 
-**Expected:** 12 tables created in `da_prod` schema with `ofta_` prefix
+**Expected:** 12 tables created in `ofta_prod` schema with `ofta_` prefix
 
 ---
 

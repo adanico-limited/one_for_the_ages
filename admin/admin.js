@@ -157,7 +157,7 @@ async function renderDashboard() {
             <div class="table-wrapper">
                 <table>
                     <tr><td>API Base URL</td><td><code>${API_BASE}</code></td></tr>
-                    <tr><td>Database</td><td><code>da_prod</code></td></tr>
+                    <tr><td>Database</td><td><code>ofta_prod</code></td></tr>
                     <tr><td>Table Prefix</td><td><code>ofta_</code></td></tr>
                     <tr><td>Environment</td><td><span class="badge badge-info">Local</span></td></tr>
                 </table>
