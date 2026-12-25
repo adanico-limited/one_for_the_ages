@@ -82,7 +82,7 @@ without it the admin API is switched off.
 
 ```bash
 git tag 1.0.0
-git push origin 1.0.0   # a bare semver tag deploys prod (ofta-api-prod, ofta-web-prod); there is no dev environment
+git push origin 1.0.0   # a bare semver tag deploys prod: API to Cloud Run (ofta-api-prod), web app and admin to Firebase Hosting; no dev environment
 ```
 
 One-off GCP setup and the GitHub secrets it needs: `scripts/gcp_setup.sh`. Status and runbook: `BUILD_PROGRESS.md`.

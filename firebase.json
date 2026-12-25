@@ -1,0 +1,20 @@
+{
+  "hosting": [
+    {
+      "site": "one-for-the-ages-35859",
+      "public": "mobile/out",
+      "trailingSlash": true,
+      "headers": [
+        {
+          "source": "/_next/static/**",
+          "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+        }
+      ]
+    },
+    {
+      "site": "ofta-admin",
+      "public": "admin",
+      "ignore": ["Dockerfile", "entrypoint.sh", "**/.*"]
+    }
+  ]
+}

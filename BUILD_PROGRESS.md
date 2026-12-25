@@ -28,7 +28,12 @@ Not tested: real Firebase sign-in, the apps running on a device or simulator, an
 
 ## Deploy
 
-Prod only: a bare semver tag (`1.0.0`) deploys `ofta-api-prod` and `ofta-web-prod`. There is no dev environment.
+Prod only: a bare semver tag (`1.0.0`) deploys the API to Cloud Run (`ofta-api-prod`, project `adanico-labs`) and the
+web app (static export) and admin panel to Firebase Hosting (project `one-for-the-ages-35859`). There is no dev environment.
+
+- Web app: https://one-for-the-ages-35859.web.app
+- Admin: https://ofta-admin.web.app
+- API: https://ofta-api-prod-pnipb73bva-uc.a.run.app
 
 ```bash
 git tag 0.1.1 && git push origin 0.1.1    # watch the run, check /health, play a round
@@ -45,4 +50,17 @@ connection, then builds and deploys the web app and adds its URL to the API's al
 - Response time is reported by the app, so scoring still trusts the client for speed.
 - OFTA's data lives in the tasc Cloud SQL instance. The runtime account needs `cloudsql.client` there (step 6 of the setup script).
   Moving OFTA to its own database in `adanico-labs` would remove that coupling.
-- `admin/` is not part of the automated deploy.
+
+## Still to do
+
+Before the app stores:
+- Fill in the real Apple and EAS project IDs and the prod API URL in `mobile-rn/eas.json` and `mobile-rn/app.json`.
+- Run the React Native app in the iOS simulator and fix whatever turns up.
+- Rotate the leaked database password (see step 1 above).
+
+After launch:
+- Check answer times on the server (scoring trusts the time the app reports).
+- Make the Age Guess answer options less predictable.
+- Decide whether offline scores should reach the leaderboards.
+- Build a landing page.
+- Clean up the old setup docs.
