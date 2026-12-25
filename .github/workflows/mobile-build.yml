@@ -89,7 +89,8 @@ jobs:
   build-ios:
     needs: build-web
     runs-on: macos-latest
-    if: needs.build-web.outputs.environment == 'prod'   # TestFlight on prod tags only
+    # Off until mobile/ios exists: set the repo variable IOS_BUILD_ENABLED=true to turn it on.
+    if: needs.build-web.outputs.environment == 'prod' && vars.IOS_BUILD_ENABLED == 'true'
 
     steps:
       - uses: actions/checkout@v4

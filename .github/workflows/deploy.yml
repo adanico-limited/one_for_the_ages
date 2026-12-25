@@ -1,9 +1,21 @@
-name: Deploy to Cloud Run
+name: Deploy
 
+# A tag deploys only the parts that changed since the previous tag:
+#   backend/                 -> API on Cloud Run (ofta-api-prod)
+#   mobile/, admin/          -> web app and admin panel on Firebase Hosting
+# Changing this workflow or firebase.json deploys both. Run it by hand (Actions > Deploy > Run workflow,
+# pick the tag) to force one part or both.
 on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+'   # prod only, bare semver
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: What to deploy
+        type: choice
+        options: [both, api, web]
+        default: both
 
 # One deploy at a time, and a tag never deploys over a newer one.
 concurrency:
@@ -14,57 +26,103 @@ env:
   GCP_PROJECT: adanico-labs
   REGION: us-central1
   REGISTRY: us-central1-docker.pkg.dev/adanico-labs/adanico-repo
+  API_SERVICE: ofta-api-prod
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      api: ${{ steps.plan.outputs.api }}
+      web: ${{ steps.plan.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide what to deploy
+        id: plan
+        env:
+          PARTS: ${{ inputs.parts }}
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          TAGS=$(git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          NEWEST=$(echo "$TAGS" | tail -1)
+
+          # Re-runs (run_attempt > 1) and manual runs are deliberate, so they skip this check.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.run_attempt }}" = "1" ] \
+             && [ -n "$NEWEST" ] && [ "$NEWEST" != "$VERSION" ] \
+             && [ "$(printf '%s\n%s\n' "$VERSION" "$NEWEST" | sort -V | tail -1)" = "$NEWEST" ]; then
+            echo "::warning title=Deploy skipped::$VERSION is superseded by $NEWEST"
+            echo "api=false" >> "$GITHUB_OUTPUT"; echo "web=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            API=false; WEB=false
+            case "$PARTS" in both) API=true; WEB=true ;; api) API=true ;; web) WEB=true ;; esac
+          else
+            PREV=$(echo "$TAGS" | awk -v v="$VERSION" '$0==v{print p; exit} {p=$0}')
+            if [ -z "$PREV" ]; then
+              API=true; WEB=true
+            else
+              CHANGED=$(git diff --name-only "$PREV" "$VERSION")
+              echo "Changed since $PREV:"; echo "$CHANGED"
+              API=false; WEB=false
+              echo "$CHANGED" | grep -qE '^(backend/|\.github/workflows/deploy\.yml$)' && API=true
+              echo "$CHANGED" | grep -qE '^(mobile/|admin/|firebase\.json$|\.firebaserc$|\.github/workflows/deploy\.yml$)' && WEB=true
+            fi
+          fi
+          echo "api=$API" >> "$GITHUB_OUTPUT"
+          echo "web=$WEB" >> "$GITHUB_OUTPUT"
+          echo "Deploy API: $API, web: $WEB"
+
   test-gate:
+    needs: plan
+    if: needs.plan.outputs.api == 'true' || needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: needs.plan.outputs.api == 'true'
         with:
           # Must match the backend Dockerfile base image
           python-version: '3.10'
 
       - name: Backend tests
+        if: needs.plan.outputs.api == 'true'
         working-directory: backend
         run: |
           pip install --no-cache-dir -r requirements.txt
           python -m pytest -q
 
       - uses: actions/setup-node@v4
+        if: needs.plan.outputs.web == 'true'
         with:
-          node-version: '18'
+          node-version: '20'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
       - name: Web typecheck
+        if: needs.plan.outputs.web == 'true'
         working-directory: mobile
         run: |
           npm ci
           npx tsc --noEmit
 
   deploy-api:
-    needs: test-gate
+    needs: [plan, test-gate]
+    if: needs.plan.outputs.api == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    outputs:
-      api_url: ${{ steps.get_url.outputs.api_url }}
-      environment: ${{ steps.vars.outputs.environment }}
-      superseded: ${{ steps.guard.outputs.superseded }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set version & environment
-        id: vars
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          ENVIRONMENT=prod
-          echo "version=$VERSION"           >> "$GITHUB_OUTPUT"
-          echo "environment=$ENVIRONMENT"   >> "$GITHUB_OUTPUT"
 
       # Keyless auth: GitHub's OIDC token is exchanged for github-deployer credentials.
       - name: Authenticate with GCP
@@ -78,37 +136,16 @@ jobs:
       - name: Set GCP project
         run: gcloud config set project "$GCP_PROJECT"
 
-      # Re-runs (run_attempt > 1) are deliberate, so they always deploy. Fails open.
-      - name: Check this is the newest prod tag
-        id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ENVIRONMENT: ${{ steps.vars.outputs.environment }}
-          VERSION: ${{ steps.vars.outputs.version }}
-        run: |
-          echo "superseded=false" >> "$GITHUB_OUTPUT"
-          if [ "$ENVIRONMENT" = "prod" ] && [ "${{ github.run_attempt }}" = "1" ]; then
-            NEWEST=$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/" --paginate -q '.[].ref' 2>/dev/null \
-              | sed 's#^refs/tags/##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-            if [ -n "$NEWEST" ] && [ "$NEWEST" != "$VERSION" ] \
-               && [ "$(printf '%s\n%s\n' "$VERSION" "$NEWEST" | sort -V | tail -1)" = "$NEWEST" ]; then
-              echo "superseded=true" >> "$GITHUB_OUTPUT"
-              echo "::warning title=Deploy skipped::$VERSION is superseded by $NEWEST - not deploying it over the newer release"
-            fi
-          fi
-
       - name: Build & push API image
-        if: steps.guard.outputs.superseded != 'true'
         run: |
-          gcloud builds submit --tag "$REGISTRY/ofta-api:${{ steps.vars.outputs.version }}" backend/
+          gcloud builds submit --tag "$REGISTRY/ofta-api:$VERSION" backend/
 
       # ENVIRONMENT must not be "development": that value enables the dev token backdoor.
       # The Cloud SQL connection name switches the app onto the /cloudsql unix socket.
       - name: Deploy API to Cloud Run
-        if: steps.guard.outputs.superseded != 'true'
         run: |
-          gcloud run deploy "ofta-api-${{ steps.vars.outputs.environment }}" \
-            --image="$REGISTRY/ofta-api:${{ steps.vars.outputs.version }}" \
+          gcloud run deploy "$API_SERVICE" \
+            --image="$REGISTRY/ofta-api:$VERSION" \
             --region="$REGION" \
             --platform=managed \
             --allow-unauthenticated \
@@ -119,30 +156,23 @@ jobs:
             --timeout=60 \
             --service-account="cloud-run-sa@adanico-labs.iam.gserviceaccount.com" \
             --add-cloudsql-instances="${{ secrets.DB_CONNECTION_NAME }}" \
-            --set-env-vars "^@^ENVIRONMENT=${{ steps.vars.outputs.environment }}@DB_CONNECTION_NAME=${{ secrets.DB_CONNECTION_NAME }}@OFTA_DB_NAME=${{ secrets.OFTA_DB_NAME }}@OFTA_DB_USERNAME=${{ secrets.OFTA_DB_USERNAME }}@OFTA_DB_PASSWORD=${{ secrets.OFTA_DB_PASSWORD }}@FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}@DOCS_USER=${{ secrets.DOCS_USER }}@DOCS_PASS=${{ secrets.DOCS_PASS }}@ADMIN_API_KEY=${{ secrets.ADMIN_API_KEY }}@CORS_ORIGINS=capacitor://localhost,http://localhost,https://localhost,https://one-for-the-ages-35859.web.app,https://one-for-the-ages-35859.firebaseapp.com,https://ofta-admin.web.app"
-
-      - name: Get API URL
-        id: get_url
-        if: steps.guard.outputs.superseded != 'true'
-        run: |
-          URL=$(gcloud run services describe "ofta-api-${{ steps.vars.outputs.environment }}" \
-            --region="$REGION" --format="value(status.url)")
-          echo "api_url=$URL" >> "$GITHUB_OUTPUT"
+            --set-env-vars "^@^ENVIRONMENT=prod@DB_CONNECTION_NAME=${{ secrets.DB_CONNECTION_NAME }}@OFTA_DB_NAME=${{ secrets.OFTA_DB_NAME }}@OFTA_DB_USERNAME=${{ secrets.OFTA_DB_USERNAME }}@OFTA_DB_PASSWORD=${{ secrets.OFTA_DB_PASSWORD }}@FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}@DOCS_USER=${{ secrets.DOCS_USER }}@DOCS_PASS=${{ secrets.DOCS_PASS }}@ADMIN_API_KEY=${{ secrets.ADMIN_API_KEY }}@CORS_ORIGINS=capacitor://localhost,http://localhost,https://localhost,https://one-for-the-ages-35859.web.app,https://one-for-the-ages-35859.firebaseapp.com,https://ofta-admin.web.app"
 
       - name: Smoke test API
-        if: steps.guard.outputs.superseded != 'true'
         run: |
+          URL=$(gcloud run services describe "$API_SERVICE" --region="$REGION" --format="value(status.url)")
           for i in 1 2 3 4 5 6; do
-            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "${{ steps.get_url.outputs.api_url }}/health" || true)
+            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "$URL/health" || true)
             if [ "$STATUS" = "200" ] && grep -q '"connected":true' /tmp/health.json; then cat /tmp/health.json; exit 0; fi
             sleep 10
           done
           echo "::error::API /health did not report a database connection"; cat /tmp/health.json || true; exit 1
 
   # Web app (static export) and admin panel go to Firebase Hosting, free and on domains Firebase sign-in already allows.
+  # Runs after the API when both deploy; on its own when only the web changed.
   deploy-web:
-    needs: deploy-api
-    if: needs.deploy-api.outputs.superseded != 'true'
+    needs: [plan, test-gate, deploy-api]
+    if: always() && needs.plan.outputs.web == 'true' && needs.test-gate.result == 'success' && (needs.deploy-api.result == 'success' || needs.deploy-api.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -153,6 +183,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Authenticate with GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/534034190670/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+          service_account: github-deployer@adanico-labs.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Get API URL
+        id: api
+        run: echo "url=$(gcloud run services describe "$API_SERVICE" --project="$GCP_PROJECT" --region="$REGION" --format='value(status.url)')" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -162,7 +204,7 @@ jobs:
       - name: Build web app (static export)
         working-directory: mobile
         env:
-          NEXT_PUBLIC_API_URL: ${{ needs.deploy-api.outputs.api_url }}
+          NEXT_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
           NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.FIREBASE_AUTH_DOMAIN }}
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
@@ -174,14 +216,7 @@ jobs:
           test -f out/index.html
 
       - name: Point the admin panel at the API
-        run: sed -i "s|const API_BASE = '.*'|const API_BASE = '${{ needs.deploy-api.outputs.api_url }}'|" admin/admin.js
-
-      - name: Authenticate with GCP
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: projects/534034190670/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
-          service_account: github-deployer@adanico-labs.iam.gserviceaccount.com
+        run: sed -i "s|const API_BASE = '.*'|const API_BASE = '${{ steps.api.outputs.url }}'|" admin/admin.js
 
       - name: Deploy to Firebase Hosting
-        run: npx --yes firebase-tools@14 deploy --only hosting --project "$FIREBASE_HOSTING_PROJECT" --non-interactive --message "${GITHUB_REF#refs/tags/}"
-
+        run: npx --yes firebase-tools@14 deploy --only hosting --project "$FIREBASE_HOSTING_PROJECT" --non-interactive --message "${{ needs.plan.outputs.version }}"
