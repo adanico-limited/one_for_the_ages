@@ -20,9 +20,7 @@ Not tested: real Firebase sign-in, the apps running on a device or simulator, an
 1. **Rotate the database password.** The old `postgres` password was committed to this public repo from 2026-06-08
    to 2026-12-08 (data scripts, now removed). Removing it from the code does not un-publish it.
    Rotate it on the Cloud SQL instance, then update every service that uses it. Consider making the repo private.
-2. **Apply the database migrations to live** (each ends in ROLLBACK or is a plain DROP; read the output first):
-   - `backend/migrations/002_dedupe_persons.sql`: merges 394 duplicate musicians (change the last line to COMMIT after reading the counts)
-   - `backend/migrations/003_drop_stats_trigger.sql`: removes the trigger that double-counted every game
+2. ~~Apply the database migrations to live~~: done (checked 2026-12-25: no stats trigger, `ux_ofta_person_name_dob` present, no duplicate people).
 3. **GCP setup:** `bash scripts/gcp_setup.sh` (prints the commands), then `APPLY=1 bash scripts/gcp_setup.sh`.
    It widens the Workload Identity provider to this repo, creates the `adanico-repo` registry and grants the deployer its roles.
 4. **GitHub secrets:** the list is printed at the end of `scripts/gcp_setup.sh`. `ADMIN_API_KEY` must be set or the admin API stays off.
@@ -30,11 +28,10 @@ Not tested: real Firebase sign-in, the apps running on a device or simulator, an
 
 ## Deploy
 
-Tag one at a time. A `-dev` tag deploys the dev services; a plain `1.0.0` deploys prod.
+Prod only: a bare semver tag (`1.0.0`) deploys `ofta-api-prod` and `ofta-web-prod`. There is no dev environment.
 
 ```bash
-git tag 0.1.0-dev && git push origin 0.1.0-dev    # watch the run, check /health, play a round
-git tag 0.1.0 && git push origin 0.1.0
+git tag 0.1.1 && git push origin 0.1.1    # watch the run, check /health, play a round
 ```
 
 The workflow runs the backend tests and a web typecheck first, deploys the API, waits for `/health` to report a database
