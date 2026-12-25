@@ -2,7 +2,6 @@
     "appId": "com.ofta.game",
     "appName": "One for the Ages",
     "webDir": "out",
-    "bundledWebRuntime": false,
     "plugins": {
         "SplashScreen": {
             "launchShowDuration": 2000,
@@ -12,18 +11,11 @@
             "splashImmersive": true
         },
         "StatusBar": {
-            "style": "light",
-            "backgroundColor": "#1a1a2e",
+            "style": "DARK",
+            "backgroundColor": "#121212",
             "overlaysWebView": false
         },
         "Haptics": {},
-        "Share": {},
-        "PushNotifications": {
-            "presentationOptions": [
-                "badge",
-                "sound",
-                "alert"
-            ]
-        }
+        "Share": {}
     }
 }

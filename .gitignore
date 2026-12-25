@@ -160,3 +160,8 @@ temp/
 .stylelintcache
 *.bak
 *.backup
+
+# fastlane output
+mobile/build/
+mobile/fastlane/report.xml
+mobile/fastlane/README.md

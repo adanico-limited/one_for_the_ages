@@ -4,8 +4,11 @@
  */
 
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app'
+import { Capacitor } from '@capacitor/core'
 import {
     getAuth,
+    initializeAuth,
+    indexedDBLocalPersistence,
     Auth,
     signInAnonymously,
     signInWithEmailAndPassword,
@@ -29,7 +32,10 @@ let auth: Auth
 
 if (typeof window !== 'undefined' && !getApps().length) {
     app = initializeApp(firebaseConfig)
-    auth = getAuth(app)
+    // In the native apps getAuth() waits forever on the web sign-in helpers, which can't load in the app's web view.
+    auth = Capacitor.isNativePlatform()
+        ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
+        : getAuth(app)
 }
 
 export { auth }

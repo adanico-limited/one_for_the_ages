@@ -1,0 +1,7 @@
+# Same Apple team and certificates repo as tasc; match keeps a separate profile per app.
+git_url(ENV["MATCH_GIT_URL"] || "git@github.com:tasc-fashion/tasc-ios-certs.git")
+storage_mode("git")
+type("appstore")
+app_identifier(["com.ofta.game"])
+
+api_key_path(ENV["ASC_API_KEY_PATH"]) if ENV["ASC_API_KEY_PATH"]

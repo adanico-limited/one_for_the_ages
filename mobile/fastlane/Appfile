@@ -1,0 +1,5 @@
+app_identifier("com.ofta.game")
+apple_id(ENV["APPLE_ID"])
+team_id("54K8W98G89")
+itc_team_id("54K8W98G89")
+package_name("com.ofta.game")

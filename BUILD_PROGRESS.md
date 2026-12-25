@@ -53,9 +53,17 @@ connection, then builds and deploys the web app and adds its URL to the API's al
 
 ## Still to do
 
-Before the app stores:
-- Fill in the real Apple and EAS project IDs and the prod API URL in `mobile-rn/eas.json` and `mobile-rn/app.json`.
-- Run the React Native app in the iOS simulator and fix whatever turns up.
+Before the app stores (the apps are `mobile/` wrapped with Capacitor: `mobile/ios`, `mobile/android`, app ID `com.ofta.game`):
+- Turn on Anonymous sign-in in Firebase Auth, or "Continue as guest" fails (`auth/admin-restricted-operation`).
+- App Store Connect: create the app for `com.ofta.game`, then run `bundle exec fastlane ios setup_signing` in `mobile/` once
+  to add its profile to the tasc match repo.
+- GitHub secrets for `.github/workflows/testflight.yml`: `APPLE_ID`, `MATCH_GIT_URL`, `MATCH_PASSWORD`, `MATCH_SSH_PRIVATE_KEY`,
+  `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` (the same values tasc uses).
+- Play Console: create the app for `com.ofta.game`, upload the first AAB by hand, and add
+  `github-deployer@adanico-labs.iam.gserviceaccount.com` as a user with release rights.
+- Android upload keystore and GitHub secrets for `.github/workflows/playstore.yml`: `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- `mobile-rn/` (the Expo version) is not used; delete it once the Capacitor apps are in the stores.
 - Rotate the leaked database password (see step 1 above).
 
 After launch:

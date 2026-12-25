@@ -1,0 +1,122 @@
+default_platform(:ios)
+
+APP_ID       = "com.ofta.game"
+TEAM_ID      = "54K8W98G89"
+WORKSPACE    = "ios/App/App.xcworkspace"
+XCODEPROJ    = "ios/App/App.xcodeproj"
+API_KEY_PATH = "/tmp/asc_key.json"
+KEYSTORE     = "/tmp/release.keystore"
+
+# Static export of the Next.js app into out/, which Capacitor copies into both native projects.
+def build_web(platform)
+  sh("cd .. && npm ci")
+  sh("cd .. && npm run build")
+  sh("cd .. && npx cap sync #{platform}")
+end
+
+platform :ios do
+  desc "Create the App Store profile for com.ofta.game in the match repo (run once, locally or in CI)"
+  lane :setup_signing do
+    match(type: "appstore", readonly: false, app_identifier: APP_ID, api_key_path: API_KEY_PATH)
+  end
+
+  desc "Build and upload to TestFlight"
+  lane :beta do
+    api_key = app_store_connect_api_key(
+      key_id:       ENV["ASC_KEY_ID"],
+      issuer_id:    ENV["ASC_ISSUER_ID"],
+      key_filepath: "/tmp/asc_key.p8"
+    )
+
+    keychain_name     = "ci_build.keychain-db"
+    keychain_password = "ci_build_temp"
+    if is_ci
+      create_keychain(
+        name: keychain_name, password: keychain_password, default_keychain: true, unlock: true,
+        timeout: 3600, lock_when_sleeps: false, add_to_search_list: true
+      )
+    end
+
+    match(
+      type:              "appstore",
+      readonly:          is_ci,
+      app_identifier:    APP_ID,
+      api_key_path:      API_KEY_PATH,
+      keychain_name:     is_ci ? keychain_name : nil,
+      keychain_password: is_ci ? keychain_password : nil
+    )
+
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path:                  XCODEPROJ,
+      team_id:               TEAM_ID,
+      bundle_identifier:     APP_ID,
+      profile_name:          ENV["sigh_#{APP_ID}_appstore_profile-name"],
+      code_sign_identity:    "Apple Distribution"
+    )
+
+    latest = begin
+      latest_testflight_build_number(app_identifier: APP_ID, api_key: api_key)
+    rescue StandardError
+      0
+    end
+    increment_build_number(xcodeproj: XCODEPROJ, build_number: latest + 1)
+
+    build_web("ios")
+    cocoapods(podfile: "ios/App/Podfile")
+
+    build_app(
+      workspace:        WORKSPACE,
+      scheme:           "App",
+      configuration:    "Release",
+      export_method:    "app-store",
+      output_directory: "./build",
+      output_name:      "ofta.ipa",
+      export_options:   { provisioningProfiles: { APP_ID => ENV["sigh_#{APP_ID}_appstore_profile-name"] } }
+    )
+
+    upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true, notify_external_testers: false)
+  end
+end
+
+platform :android do
+  desc "Build a signed AAB and upload it to the Play Store internal testing track"
+  lane :internal do
+    # The first upload must be done by hand in Play Console; after that the version code is read from the track.
+    codes = begin
+      google_play_track_version_codes(package_name: APP_ID, track: "internal")
+    rescue StandardError
+      []
+    end
+    gradle_file = "../android/app/build.gradle"
+    content = File.read(gradle_file)
+    content.gsub!(/versionCode\s+\d+/, "versionCode #{(codes.max || 0) + 1}")
+    File.write(gradle_file, content)
+
+    build_web("android")
+
+    gradle(
+      project_dir: "android",
+      task:        "bundle",
+      build_type:  "Release",
+      properties: {
+        "android.injected.signing.store.file"     => KEYSTORE,
+        "android.injected.signing.store.password" => ENV["STORE_PASSWORD"],
+        "android.injected.signing.key.alias"      => ENV["KEY_ALIAS"],
+        "android.injected.signing.key.password"   => ENV["KEY_PASSWORD"]
+      }
+    )
+
+    upload_to_play_store(
+      package_name:            APP_ID,
+      track:                   "internal",
+      aab:                     "android/app/build/outputs/bundle/release/app-release.aab",
+      release_status:          "draft",
+      skip_upload_apk:         true,
+      skip_upload_metadata:    true,
+      skip_upload_changelogs:  true,
+      skip_upload_images:      true,
+      skip_upload_screenshots: true
+    )
+  end
+end
