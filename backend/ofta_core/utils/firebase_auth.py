@@ -28,15 +28,16 @@ def initialize_firebase():
         return _firebase_app
     
     try:
-        # Try to use service account key file
+        # Cloud Run runs in a different GCP project from Firebase, so the token audience must be set explicitly.
+        project_id = os.getenv('FIREBASE_PROJECT_ID')
+        options = {'projectId': project_id} if project_id else None
         key_path = os.getenv('FIREBASE_SERVICE_ACCOUNT_KEY')
         if key_path and os.path.exists(key_path):
             cred = credentials.Certificate(key_path)
-            _firebase_app = firebase_admin.initialize_app(cred)
+            _firebase_app = firebase_admin.initialize_app(cred, options)
             logger.info("✅ Firebase initialized with service account")
         else:
-            # Use default credentials (for Cloud Run)
-            _firebase_app = firebase_admin.initialize_app()
+            _firebase_app = firebase_admin.initialize_app(options=options)
             logger.info("✅ Firebase initialized with default credentials")
         
         return _firebase_app
